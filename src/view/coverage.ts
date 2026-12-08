@@ -68,6 +68,12 @@ function cover(items: SampleEvidence[], from?: number, to?: number): Span[] {
   return spans;
 }
 
+/** 在指定扇区与窗口内复算一个版本的覆盖区间，未覆盖处显式标为缺测。 */
+export function coverEdition(edition: Edition, sector: string, from: number, to: number): Span[] {
+  const items = edition.samples.filter(row => row.sample.sector === sector);
+  return cover(items, from, to);
+}
+
 export function summarize(edition: Edition, request?: { sector: string; from: number; to: number }) {
   const groups = new Map<string, SampleEvidence[]>();
   if (request) groups.set(request.sector, []);
@@ -93,9 +99,31 @@ export function explain(edition: Edition, strip: string): SampleEvidence | null 
   return edition.samples.find(item => item.sample.strip === strip) ?? null;
 }
 
-function statusAt(spans: Span[], index: number, from: number): { state: Status; next: number } {
+export function statusAt(spans: Span[], index: number, from: number): { state: Status; next: number } {
   while (index < spans.length && spans[index].to <= from) index++;
   return { state: spans[index] && spans[index].from <= from ? spans[index].state : 'empty', next: index };
+}
+
+/** 同一扇区、同一窗口内，新版相对旧版发生覆盖状态变化的半开区间。 */
+export function changedRanges(previous: Edition, next: Edition, sector: string, from: number, to: number) {
+  const left = coverEdition(previous, sector, from, to);
+  const right = coverEdition(next, sector, from, to);
+  const points = [...new Set([from, to, ...left.flatMap(row => [row.from, row.to]),
+    ...right.flatMap(row => [row.from, row.to])])].sort((a, b) => a - b);
+  const differences: { from: number; to: number; before: Status; after: Status }[] = [];
+  let li = 0;
+  let ri = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const point = points[i];
+    const a = statusAt(left, li, point);
+    const b = statusAt(right, ri, point);
+    li = a.next;
+    ri = b.next;
+    if (a.state !== b.state) {
+      differences.push({ from: point, to: points[i + 1], before: a.state, after: b.state });
+    }
+  }
+  return differences;
 }
 
 export function changes(previous: Edition, next: Edition) {
@@ -105,20 +133,13 @@ export function changes(previous: Edition, next: Edition) {
   const names = new Set([...previous.samples, ...next.samples].map(row => row.sample.sector));
   const differences = [];
   for (const name of [...names].sort()) {
-    const left = cover(previous.samples.filter(row => row.sample.sector === name));
-    const right = cover(next.samples.filter(row => row.sample.sector === name));
-    const points = [...new Set([...left, ...right].flatMap(row => [row.from, row.to]))].sort((a,b) => a-b);
-    let li = 0;
-    let ri = 0;
-    for (let i = 0; i + 1 < points.length; i++) {
-      const from = points[i];
-      const a = statusAt(left, li, from);
-      const b = statusAt(right, ri, from);
-      li = a.next;
-      ri = b.next;
-      if (a.state !== b.state) {
-        differences.push({ sector: name, from, to: points[i+1], before: a.state, after: b.state });
-      }
+    const all = [...previous.samples, ...next.samples]
+      .filter(row => row.sample.sector === name)
+      .map(row => row.sample);
+    const from = Math.min(...all.map(row => row.from));
+    const to = Math.max(...all.map(row => row.to));
+    for (const row of changedRanges(previous, next, name, from, to)) {
+      differences.push({ sector: name, ...row });
     }
   }
   return { district: previous.begin.district, before: previous.begin.batch, after: next.begin.batch, differences };

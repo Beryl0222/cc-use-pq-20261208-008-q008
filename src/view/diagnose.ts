@@ -10,9 +10,23 @@ type Layout = ReturnType<typeof readAreas>;
 function representations(scan: Report, layout?: Layout) {
   return {
     transport: {through:scan.cursor.offset, consumed:scan.consumed, failure:scan.failure},
-    receipts: scan.ledger.receipts,
+    receipts:scan.ledger.receipts,
     coverage: scan.ledger.current().map(edition => summarize(edition)),
-    history: scan.ledger.editions.map(edition => ({
+    corrections: scan.ledger.corrections.map(correction => ({
+      correction: correction.begin.correction,
+      base: correction.begin.base,
+      digest: correction.digest,
+      outcome: correction.outcome,
+      effective: correction.effective,
+      conflicts: correction.conflicts,
+      superseded: correction.superseded,
+      byteRange: correction.byteRange,
+      fragments: correction.fragments.map(({item, frame, payload, checksum}) => ({
+        fragment:item.fragment, sector:item.sector, from:item.from, to:item.to, state:item.state,
+        frame, payload, checksum,
+      })),
+    })),
+    history:scan.ledger.editions.map(edition => ({
       name: edition.begin.batch,
       range: edition.byteRange,
       evidence: edition.samples.map(({sample, frame, payload, checksum}) => ({
@@ -31,6 +45,7 @@ function digestSections(report: ReturnType<typeof representations>): Record<Sect
     transport:digest(report.transport),
     receipts:digest(report.receipts),
     coverage:digest(report.coverage),
+    corrections:digest(report.corrections),
     history:digest(report.history),
     districts:digest(report.districts),
   };

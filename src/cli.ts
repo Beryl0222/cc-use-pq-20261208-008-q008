@@ -7,6 +7,7 @@ import { certify, readCertificate, scopeFor, verifyCertificate } from './replay/
 import { demand, integer, key } from './protocol/events.js';
 import { changes, explain, summarize } from './view/coverage.js';
 import { editionFor, payloadEvidence, sourceRange, timeline } from './view/audit.js';
+import { correctionList, correctionReport, effectiveReport } from './view/corrections.js';
 import { parseCursor, scanFile } from './replay/checkpoint.js';
 import { json, readObject, writeExclusive, writeJson } from './replay/output.js';
 import { encodeEvents, validateChunkSize } from './run/encode.js';
@@ -27,6 +28,10 @@ const commands = {
   verify: ['file','proof','chunk'],
   diagnose: ['file','chunks','layout'],
   receipts: ['file','after','limit','district','outcome','chunk'],
+  corrections: ['file','district','chunk'],
+  correction: ['file','correction','chunk'],
+  effective: ['file','batch','sector','from','to','chunk'],
+  correctionEvidence: ['file','correction','fragment','chunk'],
 } as const;
 
 type Command = keyof typeof commands;
@@ -129,6 +134,21 @@ async function execute(command: Command, options: Options): Promise<unknown> {
     district:options.has('district') ? options.id('district') : undefined,
     outcome:options.has('outcome') ? outcomeFor(options.get('outcome')) : undefined,
   });
+  if (command === 'corrections') {
+    return correctionList(ledger, options.has('district') ? options.id('district') : undefined);
+  }
+  if (command === 'correction') return correctionReport(ledger, options.get('correction'));
+  if (command === 'effective') {
+    const from = options.index('from',0);
+    return effectiveReport(ledger, options.id('batch'), options.id('sector'), from,
+      options.index('to', from + 1));
+  }
+  if (command === 'correctionEvidence') {
+    const correction = ledger.correctionFor(options.id('correction'));
+    const entry = correction.fragments.find(row => row.item.fragment === options.id('fragment'));
+    demand(entry, 'fragment', 0, '找不到已收尾更正片段');
+    return payloadEvidence(file, entry);
+  }
   if (command === 'areas') return reviewAreas(ledger,readAreas(await readObject(options.get('layout'),262_144)));
   if (command === 'handoff') {
     const report = handoff(ledger,readDesk(await readObject(options.get('desk'),262_144)));

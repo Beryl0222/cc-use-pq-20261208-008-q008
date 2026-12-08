@@ -64,7 +64,36 @@ export interface End {
   count: number;
 }
 
-export type Event = Begin | Sample | End;
+export type CorrectionState = 'empty' | 'unknown' | 'clear' | 'drift';
+
+export interface CorrectionBegin {
+  kind: 'correction-begin';
+  correction: string;
+  base: string;
+  digest: string;
+  observed: string;
+  count: number;
+}
+
+export interface CorrectionItem {
+  kind: 'correction-item';
+  correction: string;
+  seq: number;
+  fragment: string;
+  sector: string;
+  from: number;
+  to: number;
+  state: CorrectionState;
+  note: string;
+}
+
+export interface CorrectionEnd {
+  kind: 'correction-commit' | 'correction-cancel';
+  correction: string;
+  count: number;
+}
+
+export type Event = Begin | Sample | End | CorrectionBegin | CorrectionItem | CorrectionEnd;
 
 export interface Located {
   event: Event;
@@ -74,6 +103,8 @@ export interface Located {
 }
 
 export const maxSamples = 2048;
+export const maxFragments = 2048;
+const digestPattern = /^[a-f0-9]{64}$/;
 
 function sample(row: Record<string, unknown>, at: number): Sample {
   exact(row, ['kind', 'batch', 'seq', 'strip', 'sector', 'from', 'to', 'state', 'note'], at);
@@ -86,6 +117,40 @@ function sample(row: Record<string, unknown>, at: number): Sample {
   const to = integer(row.to, 'to', at, from + 1, 10_000_000);
   return { kind: 'sample', batch: key(row.batch, 'batch', at), seq: integer(row.seq, 'seq', at, 1, maxSamples),
     strip: key(row.strip, 'strip', at), sector: key(row.sector, 'sector', at), from, to, state, note };
+}
+
+function correctionBegin(row: Record<string, unknown>, at: number): CorrectionBegin {
+  exact(row, ['kind', 'correction', 'base', 'digest', 'observed', 'count'], at);
+  demand(typeof row.digest === 'string' && digestPattern.test(row.digest),
+    'digest', at, '依赖版本摘要必须为小写 SHA-256');
+  return {
+    kind: 'correction-begin',
+    correction: key(row.correction, 'correction', at),
+    base: key(row.base, 'base', at),
+    digest: row.digest,
+    observed: timestamp(row.observed, 'observed', at),
+    count: integer(row.count, 'count', at, 0, maxFragments),
+  };
+}
+
+function correctionItem(row: Record<string, unknown>, at: number): CorrectionItem {
+  exact(row, ['kind', 'correction', 'seq', 'fragment', 'sector', 'from', 'to', 'state', 'note'], at);
+  const state = row.state;
+  const note = row.note;
+  demand(state === 'empty' || state === 'unknown' || state === 'clear' || state === 'drift',
+    'state', at, '未知更正状态');
+  demand(typeof note === 'string' && Array.from(note).length <= 240 &&
+    !/[\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(note), 'note', at, '说明过长或包含不可用字符');
+  const from = integer(row.from, 'from', at, 0, 10_000_000);
+  const to = integer(row.to, 'to', at, from + 1, 10_000_000);
+  return {
+    kind: 'correction-item',
+    correction: key(row.correction, 'correction', at),
+    seq: integer(row.seq, 'seq', at, 1, maxFragments),
+    fragment: key(row.fragment, 'fragment', at),
+    sector: key(row.sector, 'sector', at),
+    from, to, state: state as CorrectionState, note,
+  };
 }
 
 export function parseEvent(frame: RawFrame): Located {
@@ -103,6 +168,14 @@ export function parseEvent(frame: RawFrame): Located {
     exact(row, ['kind', 'batch', 'count'], at);
     event = { kind: row.kind, batch: key(row.batch, 'batch', at),
       count: integer(row.count, 'count', at, 0, maxSamples) };
+  } else if (row.kind === 'correction-begin') {
+    event = correctionBegin(row, at);
+  } else if (row.kind === 'correction-item') {
+    event = correctionItem(row, at);
+  } else if (row.kind === 'correction-commit' || row.kind === 'correction-cancel') {
+    exact(row, ['kind', 'correction', 'count'], at);
+    event = { kind: row.kind, correction: key(row.correction, 'correction', at),
+      count: integer(row.count, 'count', at, 0, maxFragments) };
   } else {
     throw new ProtocolError('kind', at, '不支持的事件类型');
   }

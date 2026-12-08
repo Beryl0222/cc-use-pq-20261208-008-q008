@@ -3,6 +3,7 @@ import type { Ledger, SampleEvidence } from '../state/ledger.js';
 import type { Bytes } from '../wire/frames.js';
 import { readAreas, reviewAreas } from './areas.js';
 import type { Status } from './coverage.js';
+import { pendingPrompts } from './corrections.js';
 
 interface Desk {
   name: string;
@@ -138,15 +139,19 @@ export function handoff(ledger: Ledger, desk: Desk) {
   }
   actions.sort(compareActions);
   const {work, refs} = collect(actions, lookup(ledger, review.areas), desk.maximumEvidence);
+  const correctionPrompts = pendingPrompts(ledger);
   const totals = {
     overlap: work.filter(item => item.action === 'recheck-overlap').length,
     requests: work.filter(item => item.action === 'request-observation').length,
     ambiguous: work.filter(item => item.action === 'check-sample').length,
     partialEvidence: work.filter(item => item.omitted > 0).length,
+    correctionConflicts: correctionPrompts.filter(item => item.kind === 'correction-conflict').length,
+    correctionSuperseded: correctionPrompts.filter(item => item.kind === 'correction-superseded').length,
   };
   return {
     desk: desk.name, network: review.network, through: ledger.offset, chain: ledger.fingerprint,
     areas: review.areas.map(({id, batch, district, scope, status, length}) => ({id,batch,district,scope,status,length})),
     observed: review.total, manual: review.manual, totals, work, sources: refs,
+    corrections: correctionPrompts,
   };
 }

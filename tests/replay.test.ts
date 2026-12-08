@@ -145,7 +145,7 @@ test('回放宽度改变时覆盖、出处和停止原因都可以独立复核',
     assert.equal(report.cases.length,3);
     assert.deepEqual(report.cases[1].sections,report.cases[2].sections);
     assert.deepEqual(report.cases[2].differences,[]);
-    assert.equal(Object.keys(report.cases[0].sections).length,5);
+    assert.equal(Object.keys(report.cases[0].sections).length,6);
     await assert.rejects(diagnose(file,[1,1]),/不同/);
     await assert.rejects(diagnose(file,[1,0]),/分块/);
   });

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { demand } from '../protocol/events.js';
-import type { Edition, Ledger, SampleEvidence } from '../state/ledger.js';
+import type { Edition, Ledger } from '../state/ledger.js';
 import { crc } from '../wire/checksum.js';
 import type { Bytes } from '../wire/frames.js';
 import { summarize } from './coverage.js';
@@ -13,7 +13,9 @@ export function editionFor(ledger: Ledger, id: string): Edition {
   return found;
 }
 
-export async function payloadEvidence(path: string, evidence: SampleEvidence) {
+type EvidenceRef = { frame: Bytes; payload: Bytes; checksum: string };
+
+export async function payloadEvidence(path: string, evidence: EvidenceRef) {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     demand((await file.stat()).isFile(), 'file', 0, '需要普通观测文件');
@@ -37,7 +39,19 @@ export async function payloadEvidence(path: string, evidence: SampleEvidence) {
 
 export function timeline(ledger: Ledger, district: string) {
   const items = ledger.editions.filter(row => row.begin.district === district);
-  return items.map(row => ({ ...summarize(row), samples: row.samples.length }));
+  return items.map(row => ({
+    ...summarize(row),
+    samples: row.samples.length,
+    corrections: ledger.correctionsBasedOn(row.begin.batch).map(correction => ({
+      correction: correction.begin.correction,
+      outcome: correction.outcome,
+      observed: correction.begin.observed,
+      receipt: correction.receipt,
+      effective: correction.effective,
+      conflicts: correction.conflicts,
+      superseded: correction.superseded,
+    })),
+  }));
 }
 
 export function sourceRange(ledger: Ledger, range: Bytes) {
@@ -46,5 +60,12 @@ export function sourceRange(ledger: Ledger, range: Bytes) {
     receipts: ledger.receipts.filter(item => startsBefore(item.byteRange)),
     samples: ledger.editions.flatMap(edition => edition.samples.filter(item => startsBefore(item.frame))
       .map(row => ({ batch: edition.begin.batch, strip: row.sample.strip, frame: row.frame, payload: row.payload }))),
+    corrections: ledger.corrections.flatMap(correction => correction.fragments
+      .filter(entry => startsBefore(entry.frame))
+      .map(entry => ({
+        correction: correction.begin.correction, base: correction.begin.base,
+        fragment: entry.item.fragment, frame: entry.frame, payload: entry.payload,
+        state: entry.item.state, sector: entry.item.sector,
+      }))),
   };
 }

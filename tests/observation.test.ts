@@ -118,7 +118,9 @@ test('交接单按登记区域区分补测、重判和无冰，证据限额不�
   assert.equal(output.sources[0].strip,'band1');
   assert.ok(output.work.some(row=>row.area==='outer' && row.batch===null && row.action==='request-observation'));
   assert.ok(output.work.some(row=>row.area==='west' && row.urgency==='routine'));
-  assert.deepEqual(output.totals,{overlap:1,requests:4,ambiguous:1,partialEvidence:2});
+  assert.deepEqual(output.totals,{overlap:1,requests:4,ambiguous:1,partialEvidence:2,
+    correctionConflicts:0,correctionSuperseded:0});
+  assert.deepEqual(output.corrections,[]);
 });
 
 test('交接区域和范围必须唯一，精确达到缺测限度仍算可用', async () => {
